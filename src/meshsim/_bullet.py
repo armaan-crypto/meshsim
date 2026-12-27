@@ -12,7 +12,9 @@ from contextlib import contextmanager
 def _flush_c_stdio() -> None:
     # C stdio buffers output when stdout is not a terminal; flush it while it still points at devnull.
     try:
-        libc = ctypes.CDLL(ctypes.util.find_library("c") or None)
+        # Windows may have no "c" lookup, and CDLL(None) is only supported on POSIX.
+        library = "ucrtbase.dll" if os.name == "nt" else ctypes.util.find_library("c")
+        libc = ctypes.CDLL(library or None)
         libc.fflush(None)
     except (OSError, AttributeError):
         pass

@@ -2,6 +2,7 @@ import asyncio
 import json
 import math
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -36,7 +37,9 @@ def test_run_simulation_default_folder_is_new_for_each_run(tmp_path, monkeypatch
     second = run_simulation(str(cube_stl), duration=0.05)
     assert first["output_dir"] != second["output_dir"]
     for result in (first, second):
-        assert result["output_dir"].startswith("meshsim_output/cube-flat-")
+        output = Path(result["output_dir"])
+        assert output.parent == Path("meshsim_output")
+        assert output.name.startswith("cube-flat-")
         assert (tmp_path / result["files"]["metrics"]).is_file()
 
 
