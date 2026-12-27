@@ -92,3 +92,4 @@ def test_cli_envs(capsys):
     out = capsys.readouterr().out
     for name in ["flat", "ramp", "drop", "terrain"]:
         assert f"{name}:" in out
+    assert "points" in out

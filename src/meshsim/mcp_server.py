@@ -1,8 +1,8 @@
 """MCP server exposing meshsim as tools: ``meshsim mcp`` (needs the 'mcp' extra).
 
 The tool functions are plain Python and do not import the MCP SDK; only
-``build_server`` does. Tools read the mesh file they are given (and a heightmap
-file, if a terrain run names one) and write only inside the run's output folder.
+``build_server`` does. Tools read the mesh file they are given and any terrain
+file (heightmap, point cloud or mesh), and write only inside the run's output folder.
 """
 
 from __future__ import annotations

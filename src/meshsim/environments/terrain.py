@@ -1,4 +1,4 @@
-"""Terrain from a heightmap or a terrain mesh.
+"""Terrain from a heightmap, point cloud or terrain mesh.
 
 This is the hook for real-world data: a DEM/heightmap exported as .npy, .csv
 or a grayscale image, or a scanned surface exported as STL/OBJ/PLY.
@@ -24,6 +24,8 @@ from .base import (
 )
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"}
+# A few distant scan points can otherwise allocate an enormous dense grid.
+MAX_POINT_CELLS = 4_000_000
 
 
 def load_heightmap(source) -> np.ndarray:
@@ -63,13 +65,66 @@ def load_heightmap(source) -> np.ndarray:
     return data
 
 
+def _load_points(path: Path) -> np.ndarray:
+    if not path.is_file():
+        raise FileNotFoundError(f"Point cloud not found: {path}")
+    suffix = path.suffix.lower()
+    if suffix in (".xyz", ".txt", ".csv"):
+        return np.loadtxt(path, delimiter="," if suffix == ".csv" else None, ndmin=2)
+    if suffix == ".ply":
+        import trimesh
+
+        cloud = trimesh.load(path, process=False)
+        if not isinstance(cloud, trimesh.points.PointCloud):
+            raise ValueError("Expected a point-only PLY file. Use 'mesh' for a triangulated surface.")
+        return cloud.vertices
+    raise ValueError(f"Unsupported point cloud format '{suffix}'")
+
+
+def heightmap_from_points(points, cell_size: float, fill: str = "nearest") -> np.ndarray:
+    """Bin (N, 3) XYZ samples onto a regular grid with spacing ``cell_size`` in meters.
+
+    Sample (row 0, column 0) is at the minimum Y and X. Each point goes to
+    its closest grid site, keeping the largest Z. Empty sites copy the height
+    of the nearest occupied site. As for a heightmap, rows run along +Y.
+    """
+    if fill != "nearest":
+        raise ValueError("Point cloud fill must be 'nearest'")
+    if not np.isfinite(cell_size) or cell_size <= 0:
+        raise ValueError("cell_size must be finite and positive")
+    data = np.asarray(points, dtype=float)
+    if data.ndim != 2 or data.shape[1] != 3 or not len(data) or not np.isfinite(data).all():
+        raise ValueError("Expected a non-empty (N, 3) array of finite XYZ points")
+
+    xy = data[:, :2]
+    with np.errstate(over="ignore"):
+        indices = np.floor((xy - xy.min(axis=0)) / cell_size + 0.5)
+        cols, rows = indices.max(axis=0) + 1
+        if rows * cols > MAX_POINT_CELLS:
+            raise ValueError(f"Point cloud exceeds {MAX_POINT_CELLS} cells. Crop the scan or increase cell_size.")
+    if min(rows, cols) < 2:
+        raise ValueError("Point cloud must span at least a 2x2 grid. Try a smaller cell_size.")
+
+    x, y = indices.astype(np.intp).T
+    grid = np.full((int(rows), int(cols)), -np.inf)
+    np.maximum.at(grid, (y, x), data[:, 2])
+    missing = np.isneginf(grid)
+    if missing.any():
+        from scipy.ndimage import distance_transform_edt
+
+        nearest = distance_transform_edt(missing, return_distances=False, return_indices=True)
+        grid = grid[tuple(nearest)]
+    return grid
+
+
 class Terrain(Environment):
     name = "terrain"
-    description = "Static terrain built from a heightmap grid or a terrain mesh (set exactly one)."
+    description = "Static terrain from a heightmap, point cloud or terrain mesh (set exactly one)."
     params = {
         "heightmap": Param(None, "Heightmap: path (.npy, .csv, .txt, image) or a 2D array"),
-        "cell_size": Param(1.0, "Heightmap grid spacing, m"),
-        "height_scale": Param(1.0, "Multiplier applied to heightmap values to get meters"),
+        "points": Param(None, "XYZ points: path (.xyz, .txt, .csv, point-only .ply) or an (N, 3) array"),
+        "cell_size": Param(1.0, "Heightmap or point cloud grid spacing, m"),
+        "height_scale": Param(1.0, "Multiplier applied to heightmap values or point heights to get meters"),
         "mesh": Param(None, "Terrain mesh path (.stl, .obj, .ply), used as a static triangle mesh"),
         "mesh_scale": Param(1.0, "Multiplier applied to terrain mesh coordinates to get meters"),
         "center": Param(True, "Shift the terrain mesh so its XY bounding-box center is at the origin"),
@@ -81,17 +136,18 @@ class Terrain(Environment):
     }
 
     def validate(self) -> None:
-        has_map = self.heightmap is not None
-        has_mesh = self.mesh is not None
-        if has_map == has_mesh:
-            raise ValueError("terrain: set exactly one of 'heightmap' or 'mesh'")
+        if sum(value is not None for value in (self.heightmap, self.points, self.mesh)) != 1:
+            raise ValueError("terrain: set exactly one of 'heightmap', 'points' or 'mesh'")
         require_positive(self, "cell_size", "mesh_scale")
         require_non_negative(self, "friction", "restitution", "spawn_height")
-        if has_map:
+        if self.heightmap is not None:
             self._heights = load_heightmap(self.heightmap) * float(self.height_scale)
+        elif self.points is not None:
+            points = _load_points(Path(self.points)) if isinstance(self.points, (str, Path)) else self.points
+            self._heights = heightmap_from_points(points, self.cell_size) * float(self.height_scale)
 
     def build(self, client) -> None:
-        if self.heightmap is not None:
+        if self.mesh is None:
             body = self._build_heightfield(client)
         else:
             body = self._build_mesh(client)

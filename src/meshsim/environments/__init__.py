@@ -8,7 +8,7 @@ from .base import Environment, Param, SpawnFrame
 from .drop import DropTest
 from .flat import FlatGround
 from .ramp import Ramp
-from .terrain import Terrain, load_heightmap
+from .terrain import Terrain, heightmap_from_points, load_heightmap
 
 ENVIRONMENTS: dict[str, type[Environment]] = {}
 
@@ -42,6 +42,7 @@ __all__ = [
     "Ramp",
     "SpawnFrame",
     "Terrain",
+    "heightmap_from_points",
     "load_heightmap",
     "make_environment",
     "register_environment",

@@ -6,7 +6,16 @@ import trimesh
 
 from meshsim import Simulation
 from meshsim._bullet import new_client
-from meshsim.environments import ENVIRONMENTS, DropTest, FlatGround, Ramp, Terrain, load_heightmap, make_environment
+from meshsim.environments import (
+    ENVIRONMENTS,
+    DropTest,
+    FlatGround,
+    Ramp,
+    Terrain,
+    heightmap_from_points,
+    load_heightmap,
+    make_environment,
+)
 
 
 def test_registry_has_builtins():
@@ -86,6 +95,61 @@ def test_heightmap_surface_height_matches_grid():
             assert terrain.surface_height(client, x, y) == pytest.approx(0.5 * x + 0.1 * y, abs=1e-5)
     finally:
         client.disconnect()
+
+
+def test_point_cloud_surface_height_matches_plane():
+    cell = 0.1
+    x, y = np.meshgrid(np.arange(-6, 7) * cell, np.arange(-4, 5) * cell)
+    # The grid is centered on XY even for a scan in a translated coordinate system.
+    points = np.column_stack((x.ravel() + 10, y.ravel() - 3, (0.5 * x + 0.1 * y).ravel()))
+    terrain = Terrain(points=points[::-1], cell_size=cell)
+    client = new_client()
+    try:
+        terrain.build(client)
+        for x, y in [(0, 0), (0.4, 0), (0, -0.3), (-0.25, 0.15)]:
+            assert terrain.surface_height(client, x, y) == pytest.approx(0.5 * x + 0.1 * y, abs=1e-5)
+    finally:
+        client.disconnect()
+
+
+def test_point_cloud_keeps_highest_and_fills_from_nearest_sample():
+    points = [[0, 0, -1], [0.1, 0.1, -3], [3, 0, 5], [0, 1, 2], [3, 1, -2]]
+    expected = [[-1, -1, 5, 5], [2, 2, -2, -2]]
+    np.testing.assert_array_equal(heightmap_from_points(points, 1), expected)
+
+
+@pytest.mark.parametrize("suffix", [".xyz", ".txt", ".csv", ".ply"])
+def test_point_cloud_files(tmp_path, suffix):
+    points = np.array([[0, 1, 2], [1, 0, 3], [0, 0, 4], [1, 1, 5]])
+    path = tmp_path / ("scan" + suffix)
+    if suffix == ".ply":
+        trimesh.points.PointCloud(points).export(path)
+    else:
+        np.savetxt(path, points, delimiter="," if suffix == ".csv" else " ")
+    terrain = Terrain(points=path, height_scale=0.5)
+    np.testing.assert_array_equal(terrain._heights, [[2, 1.5], [1, 2.5]])
+
+
+def test_point_cloud_rejects_mesh_ply(tmp_path):
+    path = tmp_path / "box.ply"
+    trimesh.creation.box().export(path)
+    with pytest.raises(ValueError, match="point-only"):
+        Terrain(points=path)
+
+
+def test_point_cloud_validation():
+    points = np.array([[0, 0, 0], [1, 1, 1]])
+    for other in ({"mesh": "scan.stl"}, {"heightmap": np.ones((2, 2))}):
+        with pytest.raises(ValueError, match="exactly one"):
+            Terrain(points=points, **other)
+    for invalid in (np.empty((0, 3)), points[:, :2], [[0, 0, np.nan]], [[1, 0, 1], [1, 2, 3]]):
+        with pytest.raises(ValueError):
+            Terrain(points=invalid)
+    for cell in (0, -1, np.inf, np.nan, 1e-15):
+        with pytest.raises(ValueError):
+            heightmap_from_points(points, cell)
+    with pytest.raises(ValueError, match="fill"):
+        heightmap_from_points(points, 1, fill="bogus")
 
 
 def test_heightmap_file_formats(tmp_path):
