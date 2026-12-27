@@ -167,10 +167,22 @@ onto the floor (GIF written with `--render`).
 | `flat` | Horizontal ground at z=0; the part starts resting on it | `friction` (1.0), `restitution` (1.0), `clearance` (0.001 m) |
 | `ramp` | Inclined plank whose bottom edge meets flat ground at x=0; parts slide toward +X | `angle` (20°), `friction` (1.0), `length` (5 m), `width` (2 m), `start_distance` (4 m) |
 | `drop` | Free fall onto a flat floor | `height` (1.0 m, lowest point to floor), `friction`, `restitution` |
-| `terrain` | Static terrain from a heightmap (`.npy`, `.csv`, `.txt`, grayscale image, or array) or a terrain mesh (`.stl`, `.obj`, `.ply`) | `heightmap` or `mesh`, `cell_size` (1 m), `height_scale` (1.0), `mesh_scale`, `spawn_x`, `spawn_y`, `spawn_height` |
+| `terrain` | Static terrain from a heightmap (`.npy`, `.csv`, `.txt`, grayscale image, or array), XYZ points (`.xyz`, `.txt`, `.csv`, point-only `.ply`, or array) or a mesh (`.stl`, `.obj`, `.ply`) | One of `heightmap`, `points`, `mesh`; `cell_size` (1 m), `height_scale` (1.0), `mesh_scale`, `spawn_x`, `spawn_y`, `spawn_height` |
 
 Pass environment parameters with `-p key=value` (repeatable) or under
 `env_params:` in YAML. Run `meshsim envs` for the full list.
+
+For a point cloud, use `meshsim run part.stl -e terrain -p points=scan.xyz -p cell_size=0.05`
+or `Terrain(points=xyz_array, cell_size=0.05)` with an `(N, 3)` array. Text files
+have three numeric columns X, Y, Z without a header, separated by whitespace
+(commas for CSV). Use meters for X and Y. `height_scale` converts Z to meters.
+
+The grid starts at the scan's minimum X and Y. Each site keeps the highest Z
+of the points closest to it. Empty sites use the nearest occupied site's Z,
+so holes in the scan become solid ground. As with a heightmap, the grid is
+centered at XY (0, 0) in the simulation. Choose a spacing that gives at least
+two sites per axis and at most 4 million sites in total, or crop the scan.
+For overhangs, use a triangle mesh instead.
 
 Contact friction and restitution in Bullet are the **product** of the two
 surfaces' values. Environment surfaces default to 1.0, so by default the part's
@@ -306,7 +318,7 @@ tips 2.6° above it.
 Planned, not built yet:
 
 - Convex decomposition (V-HACD) so concave parts collide correctly
-- Scan-to-environment import: point clouds and photogrammetry meshes to terrain,
+- Scan-to-environment import: photogrammetry meshes to terrain,
   building on the existing heightmap and terrain-mesh loader
 - Fluid solvers (drag, buoyancy, flow around a part)
 - Thermal solvers
